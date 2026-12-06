@@ -1,10 +1,9 @@
-
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>LabData V1.0 - 个人实验数据记录与图表生成器</title>
+    <title>LabData V2.0 - 个人实验数据记录与图表生成器</title>
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
     <style>
         :root {
@@ -34,21 +33,29 @@
             box-shadow: 0 2px 10px rgba(0,0,0,0.05);
         }
         .header h1 { font-size: 1.4rem; color: var(--primary); }
+        .header .actions { display: flex; flex-wrap: wrap; gap: 10px; }
         .header .actions button {
-            margin-left: 10px;
             padding: 8px 16px;
             border: none;
             border-radius: 6px;
             cursor: pointer;
             font-weight: bold;
             transition: 0.2s;
+            color: white;
         }
-        .btn-primary { background: var(--primary); color: white; }
+        .btn-primary { background: var(--primary); }
         .btn-primary:hover { background: var(--primary-hover); }
-        .btn-success { background: #10b981; color: white; }
+        .btn-success { background: #10b981; }
         .btn-success:hover { background: #059669; }
-        .btn-warning { background: #f59e0b; color: white; }
+        .btn-warning { background: #f59e0b; }
         .btn-warning:hover { background: #d97706; }
+        .btn-innovate { background: #8b5cf6; box-shadow: 0 0 10px rgba(139, 92, 246, 0.3); }
+        .btn-innovate:hover { background: #7c3aed; }
+        .btn-clean { background: #0ea5e9; box-shadow: 0 0 10px rgba(14, 165, 233, 0.3); }
+        .btn-clean:hover { background: #0284c7; }
+        
+        /* 异常值高亮 */
+        input.anomaly { border-color: #ef4444 !important; background-color: #fef2f2 !important; color: #ef4444; font-weight: bold; }
 
         .container {
             max-width: 1300px;
@@ -76,7 +83,6 @@
             align-items: center;
         }
 
-        /* 表格样式 */
         .table-wrapper { overflow-x: auto; margin-bottom: 15px; }
         table { width: 100%; border-collapse: collapse; }
         th, td { border: 1px solid var(--border); padding: 10px; text-align: center; }
@@ -98,7 +104,6 @@
         }
         .btn-danger:hover { background: #dc2626; }
 
-        /* 图表控制区 */
         .chart-controls {
             display: grid;
             grid-template-columns: 1fr 1fr;
@@ -120,14 +125,18 @@
         @media (max-width: 900px) {
             .container { flex-direction: column; }
             .panel-left, .panel-right { width: 100%; min-width: auto; }
+            .header { flex-direction: column; gap: 15px; }
         }
     </style>
 </head>
 <body>
 
     <div class="header">
-        <h1>🧪 LabData - 个人实验数据记录与图表生成器</h1>
+        <h1>🧪 LabData V2.0 - 个人实验数据记录与图表生成器</h1>
         <div class="actions">
+            <!-- 合并后的四大金刚按钮 -->
+            <button class="btn-clean" onclick="detectAnomalies()">✨ 智能异常清洗</button>
+            <button class="btn-innovate" onclick="exportMarkdown()">📝 生成实验报告</button>
             <button class="btn-success" onclick="exportCSV()">📥 导出 CSV</button>
             <button class="btn-warning" onclick="clearAll()">🗑️ 清空数据</button>
         </div>
@@ -138,7 +147,7 @@
         <div class="panel panel-left">
             <h2>
                 📊 数据录入
-                <button class="btn-primary" onclick="addRow()" style="font-size:0.85rem; padding:6px 12px;">+ 添加数据行</button>
+                <button class="btn-primary" onclick="addRow()" style="font-size:0.85rem; padding:6px 12px; border-radius:4px; cursor:pointer;">+ 添加数据行</button>
             </h2>
             <div class="table-wrapper">
                 <table id="data-table">
@@ -155,7 +164,7 @@
             </div>
             <div id="empty-tip" class="empty-tip" style="display:none;">暂无数据，请点击“添加数据行”开始录入</div>
             <div style="font-size: 0.8rem; color: #6b7280; margin-top: 10px;">
-                💡 提示：数据会自动保存在浏览器本地，刷新页面不会丢失。
+                💡 提示：数据实时保存在浏览器本地；点击上方按钮可进行数据清洗与报告生成。
             </div>
         </div>
 
@@ -201,12 +210,15 @@
 
 <script>
     // ==================== 全局状态 ====================
-    let data = JSON.parse(localStorage.getItem('labData_v2')) || [
-        { x: 1, y: 12, remark: '初始' },
-        { x: 2, y: 25, remark: '' },
-        { x: 3, y: 18, remark: '' },
-        { x: 4, y: 42, remark: '' },
-        { x: 5, y: 35, remark: '' }
+    // 默认数据包含一条异常值(999)用于演示
+    let data = JSON.parse(localStorage.getItem('labData_v5')) || [
+        { x: 1, y: 12, remark: '初始', isAnomaly: false },
+        { x: 2, y: 25, remark: '', isAnomaly: false },
+        { x: 3, y: 18, remark: '', isAnomaly: false },
+        { x: 4, y: 42, remark: '', isAnomaly: false },
+        { x: 5, y: 35, remark: '', isAnomaly: false },
+        { x: 6, y: 999, remark: '仪器故障', isAnomaly: false },
+        { x: 7, y: 40, remark: '', isAnomaly: false }
     ];
     let myChart = null;
 
@@ -232,8 +244,8 @@
         data.forEach((row, index) => {
             const tr = document.createElement('tr');
             tr.innerHTML = `
-                <td><input type="number" value="${row.x}" onchange="updateData(${index}, 'x', this)"></td>
-                <td><input type="number" value="${row.y}" onchange="updateData(${index}, 'y', this)"></td>
+                <td><input type="number" value="${row.x}" onchange="updateData(${index}, 'x', this)" ${row.isAnomaly ? 'class="anomaly"' : ''}></td>
+                <td><input type="number" value="${row.y}" onchange="updateData(${index}, 'y', this)" ${row.isAnomaly ? 'class="anomaly"' : ''}></td>
                 <td><input type="text" value="${row.remark || ''}" onchange="updateData(${index}, 'remark', this)"></td>
                 <td><button class="btn-danger" onclick="deleteRow(${index})">删除</button></td>
             `;
@@ -243,7 +255,7 @@
 
     // ==================== 数据操作 ====================
     function addRow() {
-        data.push({ x: '', y: '', remark: '' });
+        data.push({ x: '', y: '', remark: '', isAnomaly: false });
         saveAndRender();
     }
 
@@ -255,7 +267,6 @@
     function updateData(index, key, inputEl) {
         let value = inputEl.value;
 
-        // 数据校验（X/Y 必须是有效数字）
         if ((key === 'x' || key === 'y') && value !== '') {
             const num = Number(value);
             if (isNaN(num)) {
@@ -267,6 +278,10 @@
             value = num;
         }
         data[index][key] = value;
+        // 手动修改数据后，取消其异常标记
+        if (key === 'x' || key === 'y') {
+            data[index].isAnomaly = false;
+        }
         saveAndRender();
     }
 
@@ -279,9 +294,51 @@
 
     // ==================== 持久化 ====================
     function saveAndRender() {
-        localStorage.setItem('labData_v2', JSON.stringify(data));
+        localStorage.setItem('labData_v5', JSON.stringify(data));
         renderTable();
         renderChart();
+    }
+
+    // ==================== 创新点一：智能数据清洗 (IQR 算法) ====================
+    function detectAnomalies() {
+        const validY = data.map(d => Number(d.y)).filter(y => !isNaN(y) && y !== '');
+        if (validY.length < 4) {
+            alert('数据量太少（至少需要4个有效数据点）无法进行智能异常检测。');
+            return;
+        }
+
+        validY.sort((a, b) => a - b);
+        const q1Index = Math.floor(validY.length * 0.25);
+        const q3Index = Math.floor(validY.length * 0.75);
+        const q1 = validY[q1Index];
+        const q3 = validY[q3Index];
+        const iqr = q3 - q1;
+        const lowerBound = q1 - 1.5 * iqr;
+        const upperBound = q3 + 1.5 * iqr;
+
+        let anomalyCount = 0;
+
+        data.forEach(row => {
+            const y = Number(row.y);
+            if (!isNaN(y) && row.y !== '') {
+                if (y < lowerBound || y > upperBound) {
+                    row.isAnomaly = true;
+                    anomalyCount++;
+                } else {
+                    row.isAnomaly = false;
+                }
+            } else {
+                row.isAnomaly = false;
+            }
+        });
+
+        saveAndRender();
+
+        if (anomalyCount > 0) {
+            alert(`✨ 智能检测完成！\n已用红色高亮标记出 ${anomalyCount} 个异常值。\n（这些异常值已从右侧图表中剔除，以保证趋势平滑）`);
+        } else {
+            alert('✨ 检测完成！数据十分健康，未发现异常波动。');
+        }
     }
 
     // ==================== 图表渲染 ====================
@@ -296,9 +353,9 @@
         const color = document.getElementById('chartColor').value;
         const showAverage = document.getElementById('showAverage').value === 'true';
 
-        // 数据清洗：过滤无效数据
+        // 渲染时剔除标记为异常的数据
         const validData = data.filter(item =>
-            item.x !== '' && item.y !== '' && !isNaN(Number(item.x)) && !isNaN(Number(item.y))
+            item.x !== '' && item.y !== '' && !isNaN(Number(item.x)) && !isNaN(Number(item.y)) && !item.isAnomaly
         );
 
         if (validData.length === 0) {
@@ -309,7 +366,6 @@
             return;
         }
 
-        // 按 X 轴升序排序，保证折线图正确绘制
         validData.sort((a, b) => Number(a.x) - Number(b.x));
 
         const xData = validData.map(item => item.x);
@@ -324,7 +380,6 @@
             smooth: type === 'line' ? true : undefined
         };
 
-        // 进阶功能：平均值辅助线
         if (showAverage && (type === 'line' || type === 'bar')) {
             seriesConfig.markLine = {
                 symbol: ['none', 'none'],
@@ -367,27 +422,77 @@
         myChart.setOption(option, true);
     }
 
-    // ==================== CSV 导出 ====================
+    // ==================== 导出 CSV ====================
     function exportCSV() {
         if (data.length === 0) {
             alert('暂无数据可导出');
             return;
         }
-
-        let csvContent = "X轴,Y轴,备注\n";
+        let csvContent = "X轴,Y轴,备注,是否异常\n";
         data.forEach(row => {
             const x = row.x !== '' ? row.x : '';
             const y = row.y !== '' ? row.y : '';
-            const remark = (row.remark || '').replace(/,/g, '，'); // 处理逗号
-            csvContent += `${x},${y},${remark}\n`;
+            const remark = (row.remark || '').replace(/,/g, '，');
+            const isAnomaly = row.isAnomaly ? '是' : '否';
+            csvContent += `${x},${y},${remark},${isAnomaly}\n`;
         });
-
-        // \uFEFF 用于防止 Excel 打开中文乱码
         const blob = new Blob(["\uFEFF" + csvContent], { type: 'text/csv;charset=utf-8;' });
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
         link.download = `实验数据_${new Date().toLocaleDateString()}.csv`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+    }
+
+    // ==================== 创新点二：一键生成 Markdown 实验报告 ====================
+    function exportMarkdown() {
+        if (data.length === 0) {
+            alert('暂无数据可生成报告');
+            return;
+        }
+
+        const title = document.getElementById('chartTitle').value;
+        const xName = document.getElementById('xAxisName').value;
+        const yName = document.getElementById('yAxisName').value;
+        
+        // 只统计正常数据
+        const validData = data.filter(item => item.x !== '' && item.y !== '' && !item.isAnomaly);
+        const yValues = validData.map(item => Number(item.y));
+        
+        let avg = 'N/A', max = 'N/A', min = 'N/A';
+        if (yValues.length > 0) {
+            const sum = yValues.reduce((a, b) => a + b, 0);
+            avg = (sum / yValues.length).toFixed(2);
+            max = Math.max(...yValues);
+            min = Math.min(...yValues);
+        }
+
+        let tableMarkdown = `| ${xName} (X轴) | ${yName} (Y轴) | 备注 | 状态 |\n`;
+        tableMarkdown += `| :---: | :---: | :---: | :---: |\n`;
+        data.forEach(row => {
+            const status = row.isAnomaly ? '⚠️ 异常剔除' : '✅ 正常';
+            tableMarkdown += `| ${row.x || '-'} | ${row.y || '-'} | ${row.remark || '-'} | ${status} |\n`;
+        });
+
+        const markdownContent = `# 实验数据报告：${title}\n\n` +
+            `> 生成时间：${new Date().toLocaleString()}\n\n` +
+            `## 一、 数据概览（已剔除异常值）\n` +
+            `- **有效数据量**：${validData.length} 条\n` +
+            `- **平均值 (Mean)**：${avg}\n` +
+            `- **最大值 (Max)**：${max}\n` +
+            `- **最小值 (Min)**：${min}\n\n` +
+            `## 二、 原始数据记录\n\n${tableMarkdown}\n\n` +
+            `## 三、 趋势分析\n` +
+            `*(请在此处贴上导出的图表图片，并补充你的分析)*\n`;
+
+        const blob = new Blob([markdownContent], { type: 'text/markdown;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `实验报告_${new Date().getTime()}.md`;
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
